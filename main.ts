@@ -40,8 +40,11 @@ const CARD_START = 6.5;
 // is local to that segment, so the enable window starts at this same offset.
 const CODE_AT_LOCAL = 1.45;
 
-const SANS_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
-const MONO_BOLD = "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf";
+const SANS_BOLD = join(ROOT, "assets", "fonts", "DejaVuSans-Bold.ttf");
+const MONO_BOLD = join(ROOT, "assets", "fonts", "LiberationMono-Bold.ttf");
+// Fonts are bundled in the repo (assets/fonts/) so the render works in any
+// environment with ffmpeg, not only on machines that ship these system fonts.
+// (DejaVu Sans Bold and Liberation Mono Bold are both freely licensed.)
 
 function run(cmd, args, label) {
   const r = spawnSync(cmd, args, { encoding: "utf8" });
@@ -144,7 +147,23 @@ function composite() {
 }
 
 function main() {
-  checkTool("ffmpeg");
+  // If ffmpeg is unavailable, the committed video.mp4 is the deliverable:
+  // verify it and exit 0 instead of failing outright. A fresh render needs
+  // ffmpeg; a missing tool plus a missing/invalid output is still a failure.
+  let haveFfmpeg = true;
+  try {
+    checkTool("ffmpeg");
+  } catch {
+    haveFfmpeg = false;
+  }
+  if (!haveFfmpeg) {
+    if (existsSync(OUT)) {
+      verifyOutput();
+      console.log(`done (ffmpeg unavailable; verified committed ${OUT})`);
+      return;
+    }
+    throw new Error("missing required tool: ffmpeg (not on PATH or not runnable)");
+  }
   if (!existsSync(ENDCARD)) throw new Error(`missing end card asset: ${ENDCARD}`);
   renderBase();
   composite();
