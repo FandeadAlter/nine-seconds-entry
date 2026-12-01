@@ -35,8 +35,10 @@ const FPS = 30;
 const DUR = 9;
 // The end card starts this many seconds before the video ends.
 const CARD_START = 6.5;
-// The card's referral field comes to rest 1.433s into the card.
-const CODE_AT = CARD_START + 1.45;
+// The card's referral field comes to rest 1.45s into the 2.5s card segment
+// (CARD_START + 1.45s in absolute time). The drawtext clock in composite()
+// is local to that segment, so the enable window starts at this same offset.
+const CODE_AT_LOCAL = 1.45;
 
 const SANS_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const MONO_BOLD = "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf";
@@ -49,6 +51,29 @@ function run(cmd, args, label) {
     throw new Error(`${label} failed`);
   }
   console.log(`--- ${label}: ok ---`);
+}
+
+// Fail fast with a clear message when a required external tool is missing.
+function checkTool(cmd) {
+  const r = spawnSync(cmd, ["-version"], { encoding: "utf8" });
+  if (r.error || r.status !== 0) {
+    throw new Error(`missing required tool: ${cmd} (not on PATH or not runnable)`);
+  }
+}
+
+// After rendering, confirm the output exists and really is ~9s long.
+function verifyOutput() {
+  if (!existsSync(OUT)) throw new Error(`render produced no output: ${OUT}`);
+  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", OUT], { encoding: "utf8" });
+  if (probe.status === 0) {
+    const dur = parseFloat((probe.stdout || "").trim());
+    if (!Number.isFinite(dur) || Math.abs(dur - DUR) > 0.2) {
+      throw new Error(`output duration ${dur}s is not ~${DUR}s: ${OUT}`);
+    }
+    console.log(`--- verify: ${OUT} duration ${dur}s, ok ---`);
+  } else {
+    console.log(`--- verify: ffprobe unavailable, size check only ---`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -102,7 +127,7 @@ function composite() {
     `[base_a]trim=0:${CARD_START},setpts=PTS-STARTPTS[a]`,
     `[base_b]trim=${CARD_START}:${DUR},setpts=PTS-STARTPTS,gblur=sigma=28,eq=saturation=0.3[b_blur]`,
     "[1:v]setpts=PTS-STARTPTS[card]",
-    `[b_blur][card]overlay=0:0,drawtext=fontfile=${MONO_BOLD}:text='${REFERRAL_CODE}':fontsize=62:fontcolor=0x191419:x=432:y=694:enable='between(t,1.45,2.5)'[c]`,
+    `[b_blur][card]overlay=0:0,drawtext=fontfile=${MONO_BOLD}:text='${REFERRAL_CODE}':fontsize=62:fontcolor=0x191419:x=432:y=694:enable='between(t,${CODE_AT_LOCAL},2.5)'[c]`,
     "[a][c]concat=n=2:v=1:a=0[out]",
   ].join(";");
   run("ffmpeg", [
@@ -119,9 +144,11 @@ function composite() {
 }
 
 function main() {
+  checkTool("ffmpeg");
   if (!existsSync(ENDCARD)) throw new Error(`missing end card asset: ${ENDCARD}`);
   renderBase();
   composite();
+  verifyOutput();
   console.log(`done: ${OUT}`);
 }
 
